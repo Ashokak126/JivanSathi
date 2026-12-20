@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
+  ArrowLeft,
   Bell,
   Film,
   Home,
@@ -39,6 +40,7 @@ export default function App() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
 
   const [view, setView] = useState<AppView>({ type: 'tab', tab: 'home' });
+  const [viewHistory, setViewHistory] = useState<AppView[]>([]);
   const [createMode, setCreateMode] = useState<'post' | 'reel' | 'story'>('post');
   const [searchSeedQuery, setSearchSeedQuery] = useState('');
   const [unreadMessages, setUnreadMessages] = useState(0);
@@ -81,6 +83,7 @@ export default function App() {
       if (!user) {
         setProfile(null);
         setProfileLoadError(null);
+        setViewHistory([]);
         setAuthReady(true);
         return;
       }
@@ -212,6 +215,7 @@ export default function App() {
           onAuthComplete={(created) => {
             setProfileLoadError(null);
             setProfile(created);
+            setViewHistory([]);
             setView({ type: 'tab', tab: 'home' });
           }}
           onCancelPendingGoogle={() => logoutUser()}
@@ -225,20 +229,37 @@ export default function App() {
   const goTab = (tab: MainTab) => {
     if (tab === 'create') setCreateMode('post');
     if (tab === 'search') setSearchSeedQuery('');
+    setViewHistory([]);
     setView({ type: 'tab', tab });
   };
 
   const openProfile = (uid: string) => {
     if (uid === profile.uid) {
-      setView({ type: 'tab', tab: 'profile' });
+      goTab('profile');
     } else {
+      setViewHistory((history) => [...history, view]);
       setView({ type: 'profile', uid });
     }
   };
 
   const openChat = (chatId?: string) => {
+    if (view.type === 'messages' && !chatId) return;
     window.scrollTo(0, 0);
+    setViewHistory((history) => [...history, view]);
     setView({ type: 'messages', chatId });
+  };
+
+  const openNotifications = () => {
+    setUnreadNotifications(0);
+    if (view.type === 'notifications') return;
+    setViewHistory((history) => [...history, view]);
+    setView({ type: 'notifications' });
+  };
+
+  const goBack = () => {
+    const previousView = viewHistory[viewHistory.length - 1];
+    setView(previousView || { type: 'tab', tab: 'home' });
+    setViewHistory((history) => history.slice(0, -1));
   };
 
   const activeTab: MainTab | null = view.type === 'tab' ? view.tab : null;
@@ -254,6 +275,14 @@ export default function App() {
   const showRightRail = view.type !== 'messages' && activeTab !== 'reels';
 
   const isMessagesView = view.type === 'messages';
+  const mobileViewTitle =
+    view.type === 'profile'
+      ? 'Profile'
+      : view.type === 'messages'
+        ? 'Messages'
+        : view.type === 'notifications'
+          ? 'Activity'
+          : '';
 
   return (
     <div
@@ -263,22 +292,34 @@ export default function App() {
     >
       {/* Mobile Top Bar (< lg) */}
       <header className="lg:hidden sticky top-0 z-30 h-[52px] shrink-0 px-4 flex items-center justify-between bg-[#F8F7FC]/90 dark:bg-[#080C18]/90 backdrop-blur-md border-b border-slate-200 dark:border-white/10 pt-safe">
-        <button
-          type="button"
-          onClick={() => goTab('home')}
-          className="flex items-center gap-2.5 whitespace-nowrap shrink-0"
-        >
-          <img src="/icon.svg" alt="" className="h-7 w-7 rounded-lg" />
-          <span className="font-display text-lg font-extrabold tracking-tight">JivanSathi</span>
-        </button>
+        {view.type === 'tab' ? (
+          <button
+            type="button"
+            onClick={() => goTab('home')}
+            className="flex items-center gap-2.5 whitespace-nowrap shrink-0"
+          >
+            <img src="/icon.svg" alt="" className="h-7 w-7 rounded-lg" />
+            <span className="font-display text-lg font-extrabold tracking-tight">JivanSathi</span>
+          </button>
+        ) : (
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={goBack}
+              aria-label={`Back from ${mobileViewTitle}`}
+              className="min-h-[44px] shrink-0 inline-flex items-center gap-1 rounded-xl px-2 text-sm font-semibold text-slate-600 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-white/10"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              <span>Back</span>
+            </button>
+            <span className="truncate font-display text-sm font-bold">{mobileViewTitle}</span>
+          </div>
+        )}
 
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={() => {
-              setUnreadNotifications(0);
-              setView({ type: 'notifications' });
-            }}
+            onClick={openNotifications}
             aria-label="Notifications"
             className="relative min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-slate-200/60 dark:hover:bg-white/10"
           >
@@ -365,10 +406,7 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => {
-                  setUnreadNotifications(0);
-                  setView({ type: 'notifications' });
-                }}
+                onClick={openNotifications}
                 className={`w-full min-h-[46px] px-3.5 rounded-2xl flex items-center justify-between text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   view.type === 'notifications'
                     ? 'brand-gradient text-white shadow-md shadow-violet-600/20'
@@ -426,11 +464,13 @@ export default function App() {
               onOpenProfile={openProfile}
               onGoCreateStory={() => {
                 setCreateMode('story');
+                setViewHistory([]);
                 setView({ type: 'tab', tab: 'create' });
               }}
               onGoDiscover={() => goTab('search')}
               onSearchHashtag={(tag) => {
                 setSearchSeedQuery(tag);
+                setViewHistory([]);
                 setView({ type: 'tab', tab: 'search' });
               }}
               onOpenChat={openChat}
@@ -465,6 +505,7 @@ export default function App() {
               onOpenProfile={openProfile}
               onGoCreateReel={() => {
                 setCreateMode('reel');
+                setViewHistory([]);
                 setView({ type: 'tab', tab: 'create' });
               }}
             />

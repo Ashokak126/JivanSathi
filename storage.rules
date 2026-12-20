@@ -1,0 +1,40 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isValidMedia(maxBytes) {
+      return request.resource != null
+        && request.resource.size <= maxBytes
+        && (
+          request.resource.contentType.matches('image/.*') ||
+          request.resource.contentType.matches('video/.*')
+        );
+    }
+
+    match /avatars/{userId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == userId && isValidMedia(10 * 1024 * 1024);
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    match /posts/{userId}/{postId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == userId && isValidMedia(50 * 1024 * 1024);
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    match /stories/{userId}/{storyId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == userId && isValidMedia(30 * 1024 * 1024);
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    match /chats/{chatId}/{userId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == userId && isValidMedia(25 * 1024 * 1024);
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+  }
+}

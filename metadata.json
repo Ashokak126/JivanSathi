@@ -1,0 +1,6 @@
+{
+  "name": "PrivateChat",
+  "description": "A modern, mobile-first social media PWA featuring real-time messaging, stories, reels, feeds, and private social circles.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

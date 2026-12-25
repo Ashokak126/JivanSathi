@@ -23,6 +23,19 @@ To test messaging and audio/video calling between two accounts:
 - Use a **Normal window** for Account 1 and an **Incognito / Private window** for Account 2, **or**
 - Use two different browsers / devices.
 
+## Chat features
+
+- Delete a message you sent for everyone in that conversation. The app asks for confirmation and
+  updates the unread count.
+- Send a photo/video Snap to an accepted friend. The recipient can open it once; unopened Snaps
+  expire after 24 hours. On the free upload path the app clears the Firestore link after opening,
+  but cannot erase the file from Cloudinary. Anyone who saved its direct link may still access it,
+  and screenshots/recordings cannot be prevented.
+- Open **Daily Mutual Prompt** in a friend chat. Both friends answer privately; neither can read the
+  other's response until both have submitted.
+
+These features require the updated `firestore.rules` to be deployed to the Firebase project.
+
 ## Optional: Free photo & video uploads (Cloudinary)
 
 Firebase Storage requires the Blaze plan on `privatechat-8b649`. Until then, **Use URL** works immediately everywhere (Posts, Stories, Reels, Profile, and Chat).
@@ -36,6 +49,43 @@ To enable direct file uploads for free (no credit card):
    VITE_CLOUDINARY_UPLOAD_PRESET="your_unsigned_preset"
    ```
 4. Restart `npm run dev` (or rebuild with `npm run build`).
+
+## Optional: Gmail message and call notifications
+
+The app can send an email when a conversation first becomes unread and when an audio/video call
+starts. Emails contain the sender and event type, not message contents. The recipient's notification
+preference is respected. Incoming-call emails are alerts only; the recipient must open JivanSathi
+while the call is still ringing to answer.
+
+This optional backend uses Google Apps Script and the deploying account's Gmail quota; it does not
+use Firebase Cloud Functions or require Firebase Blaze billing. Google's current quota for consumer
+Gmail accounts is 100 email recipients per day, and quotas can change. See
+[Apps Script quotas](https://developers.google.com/apps-script/guides/services/quotas).
+
+1. Create an Apps Script project at [script.google.com](https://script.google.com/) while signed in
+   to the Gmail account that should send the notifications.
+2. Copy `email-backend/apps-script/Code.js` into `Code.gs` and set the project's `appsscript.json`
+   manifest to the contents of `email-backend/apps-script/appsscript.json`.
+3. In **Project Settings → Script properties**, add:
+   - `FIREBASE_WEB_API_KEY`: the Firebase web API key from `firebase-applet-config.json`.
+   - `FIREBASE_PROJECT_ID`: the Firebase project ID from that file.
+   - `FIREBASE_DATABASE_ID`: the Firestore database ID from that file.
+4. In Google Cloud Console, enable the Firestore API for the Firebase project and grant the Apps
+   Script deploying account the **Cloud Datastore Viewer** role. The script uses that account's
+   Google authorization to read the actual message/call, recipient email, and notification setting
+   before it sends anything.
+5. Deploy the script as a **Web app**, executing as yourself and allowing access to anyone. Review
+   and approve the Gmail, external request, and Firestore permissions. The endpoint verifies each
+   request's Firebase sign-in token and checks the Firestore event before sending.
+6. Copy the deployed web-app URL into `.env.local`:
+   ```env
+   VITE_GOOGLE_APPS_SCRIPT_EMAIL_URL="https://script.google.com/macros/s/your-deployment-id/exec"
+   ```
+7. Restart the development server or rebuild/redeploy. For Cloudflare Pages, add the same
+   `VITE_GOOGLE_APPS_SCRIPT_EMAIL_URL` as a build environment variable before deploying.
+
+The notification switch on the Activity page turns email notices on/off too. Users who have never
+changed the setting are enabled by default.
 
 ## Deploy to Cloudflare Pages
 

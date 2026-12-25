@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Bell,
+  BellRing,
   Check,
   CheckCheck,
   Heart,
@@ -27,6 +28,10 @@ interface NotificationsPageProps {
   onOpenProfile: (uid: string) => void;
   onOpenChat: (chatId: string) => void;
   onRefreshSelf: () => Promise<void>;
+  notificationsEnabled: boolean;
+  notificationSettingsReady: boolean;
+  notificationSettingsError: string;
+  onToggleNotifications: (enabled: boolean) => Promise<void>;
 }
 
 export const NotificationsPage: React.FC<NotificationsPageProps> = ({
@@ -34,6 +39,10 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
   onOpenProfile,
   onOpenChat,
   onRefreshSelf,
+  notificationsEnabled,
+  notificationSettingsReady,
+  notificationSettingsError,
+  onToggleNotifications,
 }) => {
   const [followReqs, setFollowReqs] = useState<FollowRequest[]>([]);
   const [friendReqs, setFriendReqs] = useState<FriendRequest[]>([]);
@@ -41,6 +50,18 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [settingsBusy, setSettingsBusy] = useState(false);
+  const [settingsError, setSettingsError] = useState('');
+  const [browserPermission, setBrowserPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >('unsupported');
+  const [permissionError, setPermissionError] = useState('');
+
+  useEffect(() => {
+    setBrowserPermission(
+      typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
+    );
+  }, []);
 
   const loadAll = async () => {
     setLoading(true);
@@ -106,6 +127,35 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
     }
   };
 
+  const handleToggleNotifications = async () => {
+    setSettingsBusy(true);
+    setSettingsError('');
+    try {
+      await onToggleNotifications(!notificationsEnabled);
+    } catch (err) {
+      setSettingsError(err instanceof Error ? err.message : 'Could not update notification settings.');
+    } finally {
+      setSettingsBusy(false);
+    }
+  };
+
+  const requestBrowserPermission = async () => {
+    setPermissionError('');
+    if (typeof Notification === 'undefined') {
+      setBrowserPermission('unsupported');
+      return;
+    }
+    try {
+      const permission = await Notification.requestPermission();
+      setBrowserPermission(permission);
+      if (permission === 'denied') {
+        setPermissionError('Browser notifications are blocked. Allow them in your browser’s site settings.');
+      }
+    } catch (err) {
+      setPermissionError(err instanceof Error ? err.message : 'Could not request browser notification permission.');
+    }
+  };
+
   const renderIcon = (type: AppNotification['type']) => {
     switch (type) {
       case 'like':
@@ -142,6 +192,67 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
           </button>
         )}
       </div>
+
+      <section className="rounded-3xl bg-white dark:bg-[#10172B] border border-slate-200 dark:border-white/10 p-4 sm:p-5 space-y-4">
+        <div className="flex items-start gap-3">
+          <span className="h-10 w-10 shrink-0 rounded-2xl bg-violet-500/10 text-violet-600 dark:text-violet-300 flex items-center justify-center">
+            <BellRing className="h-5 w-5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2 className="font-display text-sm font-bold">Message and call alerts</h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+              Alerts are on by default. Browser alerts work while JivanSathi is open; incoming calls
+              also appear on the in-app call screen. If Gmail email delivery is configured, message
+              and call notices can reach people while signed out. Emails never include message text.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={notificationsEnabled}
+            aria-label="Enable message and call alerts"
+            disabled={!notificationSettingsReady || settingsBusy}
+            onClick={handleToggleNotifications}
+            className={`relative mt-1 h-6 w-11 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+              notificationsEnabled ? 'bg-violet-600' : 'bg-slate-300 dark:bg-slate-600'
+            }`}
+          >
+            <span
+              className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                notificationsEnabled ? 'translate-x-[22px]' : 'translate-x-0.5'
+              }`}
+            />
+          </button>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-t border-slate-100 dark:border-white/5 pt-3">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {browserPermission === 'granted'
+              ? 'Browser alerts are allowed on this device.'
+              : browserPermission === 'denied'
+                ? 'Browser alerts are blocked in this browser.'
+                : browserPermission === 'unsupported'
+                  ? 'This browser does not support browser alerts.'
+                  : 'Allow browser alerts to see messages and calls outside the app window.'}
+          </p>
+          {browserPermission === 'default' && (
+            <button
+              type="button"
+              disabled={!notificationsEnabled}
+              onClick={requestBrowserPermission}
+              className="min-h-[40px] px-3.5 rounded-xl brand-gradient text-xs font-semibold text-white disabled:opacity-50"
+            >
+              Allow browser alerts
+            </button>
+          )}
+        </div>
+
+        {(notificationSettingsError || settingsError || permissionError) && (
+          <p role="alert" className="text-xs text-rose-500">
+            {settingsError || notificationSettingsError || permissionError}
+          </p>
+        )}
+      </section>
 
       {loading ? (
         <div className="py-16 flex justify-center">

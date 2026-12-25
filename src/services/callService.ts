@@ -17,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import { CallSession, CallType, LIMITS, UserProfile } from '../types/models';
 import { db } from './firebase';
+import { sendEmailNotification } from './notificationService';
 
 const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
@@ -329,6 +330,7 @@ export async function startOutgoingCall(params: {
   }
 
   callDocCreated = true;
+  void sendEmailNotification({ type: 'call', callId });
   for (const buffered of outgoingIceBuffer.splice(0)) {
     writeCallerCandidate(buffered);
   }

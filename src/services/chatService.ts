@@ -6,6 +6,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Unsubscribe,
@@ -15,6 +16,7 @@ import {
 } from 'firebase/firestore';
 import { ChatMessage, ChatThread, LIMITS, UserProfile } from '../types/models';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { sendEmailNotification } from './notificationService';
 
 export function buildChatId(uidA: string, uidB: string): string {
   return [uidA, uidB].sort().join('_');
@@ -206,8 +208,65 @@ export async function sendChatMessage(params: {
     });
 
     await batch.commit();
+    if (currentUnread === 0) {
+      void sendEmailNotification({ type: 'message', chatId: params.chat.id, messageId: msgId });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteSentChatMessage(params: {
+  chatId: string;
+  messageId: string;
+  senderUid: string;
+  recipientUid: string;
+}): Promise<void> {
+  const messageRef = doc(db, 'chats', params.chatId, 'messages', params.messageId);
+  const chatRef = doc(db, 'chats', params.chatId);
+  const path = `chats/${params.chatId}/messages/${params.messageId}`;
+
+  try {
+    await runTransaction(db, async (transaction) => {
+      const [messageSnapshot, chatSnapshot] = await Promise.all([
+        transaction.get(messageRef),
+        transaction.get(chatRef),
+      ]);
+      if (!messageSnapshot.exists() || !chatSnapshot.exists()) {
+        throw new Error('This message is no longer available.');
+      }
+
+      const message = messageSnapshot.data() as ChatMessage;
+      const chat = chatSnapshot.data() as ChatThread;
+      if (message.senderId !== params.senderUid) {
+        throw new Error('You can only delete messages you sent.');
+      }
+      if (!chat.participantIds.includes(params.recipientUid)) {
+        throw new Error('The recipient is not part of this conversation.');
+      }
+
+      const updates: Record<string, unknown> = { updatedAt: serverTimestamp() };
+      if (!message.readBy.includes(params.recipientUid)) {
+        updates.unreadCounts = {
+          ...chat.unreadCounts,
+          [params.recipientUid]: Math.max(
+            0,
+            (chat.unreadCounts?.[params.recipientUid] || 0) - 1,
+          ),
+        };
+      }
+
+      const isLastMessage =
+        chat.lastMessageSenderId === params.senderUid &&
+        message.createdAt !== null &&
+        chat.lastMessageAt?.toMillis() === message.createdAt.toMillis();
+      if (isLastMessage) updates.lastMessageText = 'Message deleted';
+
+      transaction.update(chatRef, updates);
+      transaction.delete(messageRef);
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 

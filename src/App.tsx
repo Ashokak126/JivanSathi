@@ -17,8 +17,14 @@ import { auth, testConnection } from './services/firebase';
 import { getUserProfile, logoutUser, setPresence } from './services/authService';
 import { subscribeToChatThreads } from './services/chatService';
 import { subscribeToIncomingCalls } from './services/callService';
-import { getNotifications, searchUsersByUsername } from './services/feedService';
-import { AppView, CallSession, CallType, MainTab, UserProfile } from './types/models';
+import { searchUsersByUsername } from './services/feedService';
+import {
+  getNotificationPreference,
+  setNotificationPreference,
+  showBrowserNotification,
+  subscribeToUserNotifications,
+} from './services/notificationService';
+import { AppNotification, AppView, CallSession, CallType, MainTab, UserProfile } from './types/models';
 import { useTheme } from './hooks/useTheme';
 import { Avatar } from './components/Avatar';
 import { CallOverlay, OutgoingCallTarget } from './components/CallOverlay';
@@ -33,6 +39,22 @@ import { ProfilePage } from './pages/ProfilePage';
 import { MessagesPage } from './pages/MessagesPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 
+function showMessageBrowserNotification(
+  notification: AppNotification,
+  openChat: (chatId?: string) => void,
+): void {
+  if (!notification.targetId) return;
+  showBrowserNotification(
+    'New message',
+    `@${notification.actorUsername} sent you a message.`,
+    `message-${notification.id}`,
+    () => {
+      window.focus();
+      openChat(notification.targetId);
+    },
+  );
+}
+
 export default function App() {
   const { theme, toggleTheme } = useTheme();
   const [authReady, setAuthReady] = useState(false);
@@ -45,6 +67,9 @@ export default function App() {
   const [searchSeedQuery, setSearchSeedQuery] = useState('');
   const [unreadMessages, setUnreadMessages] = useState(0);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
+  const [notificationSettingsReady, setNotificationSettingsReady] = useState(false);
+  const [notificationSettingsError, setNotificationSettingsError] = useState('');
   const [suggestedUsers, setSuggestedUsers] = useState<UserProfile[]>([]);
   const [registeringBusy, setRegisteringBusy] = useState(false);
   const [profileLoadError, setProfileLoadError] = useState<string | null>(null);
@@ -55,6 +80,14 @@ export default function App() {
   outgoingCallRef.current = outgoingCall;
   const acceptedCallRef = useRef<CallSession | null>(null);
   acceptedCallRef.current = acceptedCall;
+  const notificationSettingsRef = useRef({ enabled: true, ready: false });
+  const pendingMessageNotificationsRef = useRef<AppNotification[]>([]);
+  notificationSettingsRef.current = {
+    enabled: notificationsEnabled,
+    ready: notificationSettingsReady,
+  };
+  const notifiedCallIdsRef = useRef(new Set<string>());
+  const openChatRef = useRef<(chatId?: string) => void>(() => {});
 
   useEffect(() => {
     testConnection();
@@ -92,6 +125,48 @@ export default function App() {
     return unsub;
   }, []);
 
+  useEffect(() => {
+    pendingMessageNotificationsRef.current = [];
+    if (!authReady || !profile?.uid) {
+      setNotificationsEnabled(true);
+      setNotificationSettingsReady(false);
+      setNotificationSettingsError('');
+      return;
+    }
+
+    let cancelled = false;
+    setNotificationSettingsReady(false);
+    setNotificationSettingsError('');
+    getNotificationPreference(profile.uid)
+      .then((enabled) => {
+        if (!cancelled) setNotificationsEnabled(enabled);
+      })
+      .catch((error) => {
+        console.error('Failed to load notification preferences:', error);
+        if (!cancelled) {
+          setNotificationsEnabled(false);
+          setNotificationSettingsError('Could not load notification settings. Alerts are paused until you retry.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setNotificationSettingsReady(true);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, profile?.uid]);
+
+  useEffect(() => {
+    if (!notificationSettingsReady) return;
+    const pending = pendingMessageNotificationsRef.current.splice(0);
+    if (notificationsEnabled) {
+      pending.forEach((notification) =>
+        showMessageBrowserNotification(notification, openChatRef.current),
+      );
+    }
+  }, [notificationSettingsReady, notificationsEnabled]);
+
   // Keep presence accurate on tab visibility changes
   useEffect(() => {
     if (!profile?.uid) return;
@@ -109,7 +184,7 @@ export default function App() {
     };
   }, [profile?.uid]);
 
-  // Subscribe to unread chats count + fetch unread notifications & right-rail accounts
+  // Subscribe to unread chats and notifications, and fetch right-rail accounts
   useEffect(() => {
     if (!authReady || !profile?.uid) return;
 
@@ -122,32 +197,77 @@ export default function App() {
       () => {},
     );
 
-    getNotifications(profile.uid)
-      .then((list) => setUnreadNotifications(list.filter((n) => !n.isRead).length))
-      .catch(() => {});
+    const unsubNotifications = subscribeToUserNotifications(
+      profile.uid,
+      (notifications, newMessages) => {
+        setUnreadNotifications(notifications.filter((notification) => !notification.isRead).length);
+        const preferences = notificationSettingsRef.current;
+        if (!preferences.ready) {
+          pendingMessageNotificationsRef.current = [
+            ...pendingMessageNotificationsRef.current,
+            ...newMessages,
+          ].slice(-50);
+          return;
+        }
+        if (preferences.enabled) {
+          newMessages.forEach((notification) =>
+            showMessageBrowserNotification(notification, openChatRef.current),
+          );
+        }
+      },
+      (error) => console.error('Notification listener error:', error),
+    );
 
     searchUsersByUsername('')
       .then((list) => setSuggestedUsers(list.filter((u) => u.uid !== profile.uid).slice(0, 5)))
       .catch(() => {});
 
-    return () => unsubChats();
+    return () => {
+      unsubChats();
+      unsubNotifications();
+    };
   }, [authReady, profile?.uid]);
 
   // Listen globally for incoming WebRTC calls (zero extra reads on call state changes)
   useEffect(() => {
     if (!authReady || !profile?.uid) return;
     return subscribeToIncomingCalls(profile.uid, (calls) => {
+      if (calls.length === 0) notifiedCallIdsRef.current.clear();
       if (outgoingCallRef.current || acceptedCallRef.current) {
         setIncomingCall(null);
         return;
       }
+      const nextCall = calls[0];
       setIncomingCall((prev) => {
         if (calls.length === 0) return null;
         if (prev && calls.some((c) => c.id === prev.id)) return prev;
-        return calls[0];
+        return nextCall;
       });
     });
   }, [authReady, profile?.uid]);
+
+  useEffect(() => {
+    const call = incomingCall;
+    const preferences = notificationSettingsRef.current;
+    if (
+      !call ||
+      document.visibilityState === 'visible' ||
+      !preferences.ready ||
+      !preferences.enabled ||
+      notifiedCallIdsRef.current.has(call.id)
+    ) {
+      return;
+    }
+
+    notifiedCallIdsRef.current.add(call.id);
+    showBrowserNotification(
+      `Incoming ${call.type === 'video' ? 'video' : 'audio'} call`,
+      `${call.callerDisplayName} is calling you.`,
+      `call-${call.id}`,
+      () => window.focus(),
+      true,
+    );
+  }, [incomingCall, notificationSettingsReady, notificationsEnabled]);
 
   const startCall = (
     target: { uid: string; username: string; displayName: string; avatarUrl: string },
@@ -247,6 +367,15 @@ export default function App() {
     window.scrollTo(0, 0);
     setViewHistory((history) => [...history, view]);
     setView({ type: 'messages', chatId });
+  };
+  openChatRef.current = openChat;
+
+  const saveNotificationPreference = async (enabled: boolean) => {
+    if (!profile?.uid) return;
+    await setNotificationPreference(profile.uid, enabled);
+    setNotificationsEnabled(enabled);
+    setNotificationSettingsError('');
+    setNotificationSettingsReady(true);
   };
 
   const openNotifications = () => {
@@ -554,6 +683,10 @@ export default function App() {
               onOpenProfile={openProfile}
               onOpenChat={(chatId) => openChat(chatId)}
               onRefreshSelf={refreshSelfProfile}
+              notificationsEnabled={notificationsEnabled}
+              notificationSettingsReady={notificationSettingsReady}
+              notificationSettingsError={notificationSettingsError}
+              onToggleNotifications={saveNotificationPreference}
             />
           )}
         </main>

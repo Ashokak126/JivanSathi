@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Camera,
   Check,
   CheckCheck,
   ImagePlus,
@@ -11,12 +12,15 @@ import {
   Search,
   Send,
   ShieldBan,
+  Sparkles,
+  Trash2,
   Video,
   X,
 } from 'lucide-react';
 import { getUserProfile } from '../services/authService';
 import {
   getOrCreateChatThread,
+  deleteSentChatMessage,
   markChatAsRead,
   sendChatMessage,
   setTypingState,
@@ -26,7 +30,13 @@ import {
 import { searchUsersByUsername } from '../services/feedService';
 import { checkRelationship } from '../services/socialService';
 import { sanitizeFileName, uploadMediaFile } from '../services/storageService';
-import { CallType, ChatMessage, ChatThread, LIMITS, UserProfile } from '../types/models';
+import {
+  sendChatSnap,
+  openChatSnap,
+  subscribeToChatSnaps,
+} from '../services/chatFeatureService';
+import { DailyPromptPanel } from '../components/DailyPromptPanel';
+import { CallType, ChatMessage, ChatSnap, ChatThread, LIMITS, UserProfile } from '../types/models';
 import { formatClockTime, formatRelativeTime } from '../utils/formatTime';
 import { Avatar } from '../components/Avatar';
 
@@ -52,10 +62,19 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [peerProfile, setPeerProfile] = useState<UserProfile | null>(null);
   const [isBlockedChat, setIsBlockedChat] = useState(false);
+  const [peerIsFriend, setPeerIsFriend] = useState(false);
+  const [snaps, setSnaps] = useState<ChatSnap[]>([]);
+  const [viewingSnap, setViewingSnap] = useState<{
+    mediaUrl: string;
+    mediaType: 'image' | 'video';
+  } | null>(null);
+  const [showDailyPrompt, setShowDailyPrompt] = useState(false);
 
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const [deletingMessageId, setDeletingMessageId] = useState<string | null>(null);
   const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [uploadingSnap, setUploadingSnap] = useState(false);
   const [showUrlBar, setShowUrlBar] = useState(false);
   const [mediaUrlInput, setMediaUrlInput] = useState('');
   const [showNewChat, setShowNewChat] = useState(false);
@@ -96,9 +115,11 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
     if (!peerUid) {
       setPeerProfile(null);
       setIsBlockedChat(false);
+      setPeerIsFriend(false);
       return;
     }
     let active = true;
+    setPeerIsFriend(false);
     Promise.all([
       getUserProfile(peerUid).catch(() => null),
       checkRelationship(currentUser.uid, peerUid).catch(() => null),
@@ -106,6 +127,7 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
       if (!active) return;
       setPeerProfile(prof);
       setIsBlockedChat(Boolean(rel?.isBlocked || rel?.isBlockedByTarget));
+      setPeerIsFriend(Boolean(rel?.isFriend));
     });
     return () => {
       active = false;
@@ -134,6 +156,21 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
     );
     return unsub;
   }, [activeChatId]);
+
+  useEffect(() => {
+    setSnaps([]);
+    setShowDailyPrompt(false);
+    if (!activeChatId || !peerIsFriend || isBlockedChat) return;
+    return subscribeToChatSnaps(
+      activeChatId,
+      currentUser.uid,
+      setSnaps,
+      (snapError) => {
+        console.error('Snap listener error:', snapError);
+        setError('Could not load snaps for this conversation.');
+      },
+    );
+  }, [activeChatId, currentUser.uid, peerIsFriend, isBlockedChat]);
 
   // Mark incoming messages as read
   useEffect(() => {
@@ -233,6 +270,65 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
       setError(err instanceof Error ? err.message : 'Failed to send media URL.');
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleDeleteMessage = async (message: ChatMessage) => {
+    if (!activeThread || !peerUid || message.senderId !== currentUser.uid) return;
+    if (!window.confirm('Delete this message for everyone in the conversation?')) return;
+
+    setDeletingMessageId(message.id);
+    setError('');
+    try {
+      await deleteSentChatMessage({
+        chatId: activeThread.id,
+        messageId: message.id,
+        senderUid: currentUser.uid,
+        recipientUid: peerUid,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete this message.');
+    } finally {
+      setDeletingMessageId(null);
+    }
+  };
+
+  const handleSendSnap = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !activeThread || !peerUid || !peerIsFriend || isBlockedChat) return;
+
+    if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) {
+      setError('Choose a photo or video to send as a snap.');
+      return;
+    }
+
+    setUploadingSnap(true);
+    setError('');
+    try {
+      const path = `chats/${activeThread.id}/${currentUser.uid}/snaps/${Date.now()}_${sanitizeFileName(file.name)}`;
+      const mediaUrl = await uploadMediaFile(path, file);
+      await sendChatSnap({
+        chatId: activeThread.id,
+        senderUid: currentUser.uid,
+        recipientUid: peerUid,
+        mediaUrl,
+        mediaType: file.type.startsWith('video/') ? 'video' : 'image',
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not send this snap.');
+    } finally {
+      setUploadingSnap(false);
+    }
+  };
+
+  const handleOpenSnap = async (snap: ChatSnap) => {
+    if (!activeChatId) return;
+    try {
+      const media = await openChatSnap(activeChatId, snap.id, currentUser.uid);
+      setViewingSnap(media);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'This snap is no longer available.');
     }
   };
 
@@ -463,6 +559,43 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
 
               {!isBlockedChat && peerUid && (
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {peerIsFriend && (
+                    <>
+                      <label
+                        title="Send a one-view snap"
+                        aria-label="Send a one-view snap"
+                        className="h-9 w-9 rounded-xl bg-sky-500/12 text-sky-600 dark:text-sky-400 hover:bg-sky-500/25 flex items-center justify-center cursor-pointer"
+                      >
+                        {uploadingSnap ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Camera className="h-4 w-4" />
+                        )}
+                        <input
+                          type="file"
+                          accept="image/*,video/*"
+                          capture="environment"
+                          disabled={uploadingSnap}
+                          onChange={handleSendSnap}
+                          className="hidden"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setShowDailyPrompt((visible) => !visible)}
+                        aria-label="Toggle Daily Mutual Prompt"
+                        aria-expanded={showDailyPrompt}
+                        title="Daily Mutual Prompt"
+                        className={`h-9 w-9 rounded-xl flex items-center justify-center transition-colors ${
+                          showDailyPrompt
+                            ? 'bg-violet-500/20 text-violet-600 dark:text-violet-300'
+                            : 'bg-violet-500/12 text-violet-600 dark:text-violet-400 hover:bg-violet-500/25'
+                        }`}
+                      >
+                        <Sparkles className="h-4 w-4" />
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() =>
@@ -507,6 +640,57 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
 
             {error && (
               <div className="shrink-0 px-4 py-2 bg-rose-500/10 text-xs text-rose-500">{error}</div>
+            )}
+
+            {showDailyPrompt && peerIsFriend && !isBlockedChat && (
+              <DailyPromptPanel
+                chatId={activeThread.id}
+                currentUid={currentUser.uid}
+                currentName={currentUser.displayName || currentUser.username}
+                peerUid={peerUid}
+                peerName={peerProfile?.displayName || peerSummary?.displayName || 'Your friend'}
+              />
+            )}
+
+            {peerIsFriend && !isBlockedChat && (
+              <div className="shrink-0 border-b border-slate-200 px-3 py-2 dark:border-white/10">
+                <div className="flex items-center gap-2 overflow-x-auto">
+                  {snaps.length === 0 ? (
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Send a one-view Snap to a friend.
+                    </p>
+                  ) : (
+                    snaps.map((snap) => (
+                      <div
+                        key={snap.id}
+                        className="flex shrink-0 items-center gap-2 rounded-xl bg-slate-100 px-3 py-2 dark:bg-white/5"
+                      >
+                        {snap.senderId === currentUser.uid ? (
+                          <span className="text-xs text-slate-500 dark:text-slate-400">
+                            {snap.openedAt ? 'Snap opened' : 'Snap sent · waiting to open'}
+                          </span>
+                        ) : snap.openedAt ? (
+                          <span className="text-xs text-slate-500 dark:text-slate-400">
+                            Snap opened
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenSnap(snap)}
+                            className="text-xs font-semibold text-violet-600 dark:text-violet-300"
+                          >
+                            View {snap.mediaType === 'video' ? 'video' : 'photo'} snap
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+                <p className="mt-1 text-[10px] leading-relaxed text-slate-400">
+                  Snaps disappear in the app after opening or 24 hours. Free uploads may remain on
+                  the media host if someone saved the direct link; don’t send sensitive media.
+                </p>
+              </div>
             )}
 
             {/* Message stream (scrolls strictly inside this container) */}
@@ -567,6 +751,22 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
                             <Check className="inline h-3 w-3" />
                           )}
                         </span>
+                      )}
+                      {isMine && (
+                        <button
+                          type="button"
+                          disabled={deletingMessageId !== null}
+                          onClick={() => handleDeleteMessage(m)}
+                          aria-label="Delete message for everyone"
+                          title="Delete for everyone"
+                          className="ml-1 min-h-[28px] min-w-[28px] rounded-lg text-slate-400 hover:text-rose-500 disabled:opacity-40 inline-flex items-center justify-center"
+                        >
+                          {deletingMessageId === m.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3.5 w-3.5" />
+                          )}
+                        </button>
                       )}
                     </div>
                   </div>
@@ -657,6 +857,37 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
           </>
         )}
       </section>
+
+      {viewingSnap && (
+        <div className="fixed inset-0 z-[70] flex flex-col items-center justify-center bg-black p-4">
+          <button
+            type="button"
+            onClick={() => setViewingSnap(null)}
+            aria-label="Close snap"
+            className="absolute right-4 top-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          {viewingSnap.mediaType === 'video' ? (
+            <video
+              src={viewingSnap.mediaUrl}
+              autoPlay
+              controls
+              playsInline
+              onEnded={() => setViewingSnap(null)}
+              className="max-h-full max-w-full rounded-xl"
+            />
+          ) : (
+            <img
+              src={viewingSnap.mediaUrl}
+              alt="One-view snap"
+              referrerPolicy="no-referrer"
+              className="max-h-full max-w-full rounded-xl object-contain"
+            />
+          )}
+          <p className="mt-3 text-xs text-white/70">This snap can only be opened once in the app.</p>
+        </div>
+      )}
 
       {/* New Chat Modal */}
       {showNewChat && (

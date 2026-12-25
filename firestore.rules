@@ -87,6 +87,15 @@ service cloud.firestore {
       && data.updatedAt is timestamp;
     }
 
+    function isValidNotificationSettings(data) {
+      return data.keys().hasAll(['uid', 'enabled', 'updatedAt'])
+      && data.keys().hasOnly(['uid', 'enabled', 'updatedAt'])
+      && isValidId(data.uid)
+      && data.uid == request.auth.uid
+      && data.enabled is bool
+      && data.updatedAt is timestamp;
+    }
+
     function isValidUsernameClaim(data) {
       return data.keys().hasAll(['uid', 'username', 'createdAt'])
       && data.keys().hasOnly(['uid', 'username', 'createdAt'])
@@ -326,6 +335,64 @@ service cloud.firestore {
       && data.createdAt == request.time;
     }
 
+    function isValidChatSnap(data, chatId, snapId) {
+      return data.keys().hasAll([
+        'id', 'chatId', 'senderId', 'recipientId', 'mediaUrl', 'mediaType',
+        'createdAt', 'expiresAt', 'openedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'chatId', 'senderId', 'recipientId', 'mediaUrl', 'mediaType',
+        'createdAt', 'expiresAt', 'openedAt'
+      ])
+      && data.id == snapId
+      && data.chatId == chatId
+      && isValidId(data.senderId)
+      && data.senderId == request.auth.uid
+      && isValidId(data.recipientId)
+      && data.recipientId != data.senderId
+      && exists(/databases/$(database)/documents/chats/$(chatId))
+      && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds
+      && data.recipientId in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds
+      && isFriendOf(data.recipientId)
+      && !isEitherBlocked(data.senderId, data.recipientId)
+      && data.mediaUrl is string
+      && data.mediaUrl.matches('^https://.{1,995}$')
+      && data.mediaType in ['image', 'video']
+      && data.createdAt == request.time
+      && data.expiresAt is timestamp
+      && data.expiresAt > request.time
+      && data.expiresAt <= request.time + duration.value(24, 'h')
+      && data.openedAt == null;
+    }
+
+    function isFriendChatMember(chatId) {
+      return isSignedIn()
+        && isValidId(chatId)
+        && exists(/databases/$(database)/documents/chats/$(chatId))
+        && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds
+        && isFriendOf(
+          get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds[0] == request.auth.uid
+            ? get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds[1]
+            : get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds[0]
+        )
+        && !isEitherBlocked(
+          get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds[0],
+          get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds[1]
+        );
+    }
+
+    function isValidDailyPromptResponse(data, dayId, userId) {
+      return data.keys().hasAll(['uid', 'dayId', 'promptId', 'answer', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'dayId', 'promptId', 'answer', 'createdAt'])
+        && data.uid == userId
+        && data.dayId == dayId
+        && isValidId(data.promptId)
+        && data.answer is string
+        && data.answer.size() >= 1
+        && data.answer.size() <= 300
+        && data.createdAt == request.time;
+    }
+
     function isValidSdp(sdpObj) {
       return sdpObj is map
         && sdpObj.keys().hasAll(['type', 'sdp'])
@@ -450,13 +517,24 @@ service cloud.firestore {
       match /private/{docId} {
         allow get: if isOwner(userId) && isValidId(docId);
         allow list: if false;
-        allow create: if isOwner(userId) && docId == 'account' && isValidUserPrivate(incoming()) && incoming().updatedAt == request.time;
+        allow create: if isOwner(userId) && (
+          (docId == 'account' && isValidUserPrivate(incoming()) && incoming().updatedAt == request.time)
+          ||
+          (docId == 'notification-settings' && isValidNotificationSettings(incoming()) && incoming().updatedAt == request.time)
+        );
         allow update: if isOwner(userId)
-          && docId == 'account'
-          && isValidUserPrivate(incoming())
           && incoming().uid == existing().uid
-          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'storyPrivacy', 'updatedAt'])
-          && incoming().updatedAt == request.time;
+          && (
+            (docId == 'account'
+              && isValidUserPrivate(incoming())
+              && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'storyPrivacy', 'updatedAt'])
+              && incoming().updatedAt == request.time)
+            ||
+            (docId == 'notification-settings'
+              && isValidNotificationSettings(incoming())
+              && incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'updatedAt'])
+              && incoming().updatedAt == request.time)
+          );
         allow delete: if false;
       }
 
@@ -767,6 +845,40 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['readBy'])
           && incoming().readBy is list && incoming().readBy.size() <= 2 && incoming().readBy[0] is string;
         allow delete: if isSignedIn() && isValidId(messageId) && existing().senderId == request.auth.uid;
+      }
+
+      match /snaps/{snapId} {
+        allow get, list: if isFriendChatMember(chatId);
+        allow create: if isSignedIn()
+          && isValidId(snapId)
+          && isValidChatSnap(incoming(), chatId, snapId);
+        allow update: if isFriendChatMember(chatId)
+          && isValidId(snapId)
+          && existing().recipientId == request.auth.uid
+          && existing().openedAt == null
+          && existing().expiresAt > request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['mediaUrl', 'openedAt'])
+          && incoming().mediaUrl == ''
+          && incoming().openedAt == request.time;
+        allow delete: if isSignedIn()
+          && isValidId(snapId)
+          && request.auth.uid in [existing().senderId, existing().recipientId];
+      }
+
+      match /dailyPrompts/{dayId}/responses/{userId} {
+        allow get: if isFriendChatMember(chatId)
+          && isValidId(dayId)
+          && isValidId(userId)
+          && (
+            isOwner(userId)
+            || exists(/databases/$(database)/documents/chats/$(chatId)/dailyPrompts/$(dayId)/responses/$(request.auth.uid))
+          );
+        allow list: if false;
+        allow create: if isFriendChatMember(chatId)
+          && isOwner(userId)
+          && isValidId(dayId)
+          && isValidDailyPromptResponse(incoming(), dayId, userId);
+        allow update, delete: if false;
       }
     }
 

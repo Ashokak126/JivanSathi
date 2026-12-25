@@ -180,6 +180,26 @@ export interface ChatMessage {
   createdAt: Timestamp | null;
 }
 
+export interface ChatSnap {
+  id: string;
+  chatId: string;
+  senderId: string;
+  recipientId: string;
+  mediaUrl: string;
+  mediaType: 'image' | 'video';
+  createdAt: Timestamp | null;
+  expiresAt: Timestamp | null;
+  openedAt: Timestamp | null;
+}
+
+export interface DailyPromptResponse {
+  uid: string;
+  dayId: string;
+  promptId: string;
+  answer: string;
+  createdAt: Timestamp | null;
+}
+
 export type CallType = 'audio' | 'video';
 export type CallStatus = 'ringing' | 'answered' | 'declined' | 'ended';
 

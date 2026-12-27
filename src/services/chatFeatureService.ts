@@ -149,3 +149,15 @@ export async function submitDailyPromptResponse(params: {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
+
+export const SYNC_CHOICES = ['Coffee date', 'Movie night', 'Sunset walk', 'Surprise me'] as const;
+export interface SyncChoice { uid: string; choice: string; createdAt: Timestamp | null }
+export function subscribeToSyncChoice(chatId: string, dayId: string, uid: string, onUpdate: (choice: SyncChoice | null) => void, onError: (error: Error) => void): Unsubscribe {
+  return onSnapshot(doc(db, 'chats', chatId, 'syncDays', dayId, 'choices', uid), (snapshot) => onUpdate(snapshot.exists() ? snapshot.data() as SyncChoice : null), onError);
+}
+export async function submitSyncChoice(chatId: string, dayId: string, uid: string, choice: string): Promise<void> {
+  if (!(SYNC_CHOICES as readonly string[]).includes(choice)) throw new Error('Choose one of the available plans.');
+  const ref = doc(db, 'chats', chatId, 'syncDays', dayId, 'choices', uid);
+  try { await setDoc(ref, { uid, choice, createdAt: serverTimestamp() }); }
+  catch (error) { handleFirestoreError(error, OperationType.CREATE, ref.path); }
+}

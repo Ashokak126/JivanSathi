@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DAILY_PROMPTS, getDailyPrompt, getUtcDayId } from '../src/utils/dailyPrompt';
-import { isMessageVisibleTo, isSnapOpenable } from '../src/utils/chatFeatures';
+import { doSyncChoicesMatch, isMessageVisibleTo, isSnapOpenable } from '../src/utils/chatFeatures';
 
 test('the same friend chat receives the same daily prompt', () => {
   const firstView = getDailyPrompt('alice_bob', '2026-12-25');
@@ -28,4 +28,9 @@ test('snap availability checks recipient, one-view state and expiry', () => {
   assert.equal(isSnapOpenable(snap, 'alice', 1000), false);
   assert.equal(isSnapOpenable(snap, 'bob', 2000), false);
   assert.equal(isSnapOpenable({ ...snap, openedAt: {} }, 'bob', 1000), false);
+});
+
+test('Sathi Sync only reports a match for identical private picks', () => {
+  assert.equal(doSyncChoicesMatch('Sunset walk', 'Sunset walk'), true);
+  assert.equal(doSyncChoicesMatch('Sunset walk', 'Movie night'), false);
 });

@@ -2,6 +2,10 @@ export function isMessageVisibleTo(message: { hiddenFor?: string[] }, uid: strin
   return !message.hiddenFor?.includes(uid);
 }
 
+export function doSyncChoicesMatch(first: string, second: string): boolean {
+  return first === second;
+}
+
 export function isSnapOpenable(
   snap: { recipientId: string; mediaUrl: string; expiresAt: { toMillis(): number } | null; openedAt: unknown },
   uid: string,

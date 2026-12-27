@@ -38,6 +38,7 @@ import {
   subscribeToChatSnaps,
 } from '../services/chatFeatureService';
 import { DailyPromptPanel } from '../components/DailyPromptPanel';
+import { SathiSyncPanel } from '../components/SathiSyncPanel';
 import { CallType, ChatMessage, ChatSnap, ChatThread, LIMITS, UserProfile } from '../types/models';
 import { formatClockTime, formatRelativeTime } from '../utils/formatTime';
 import { Avatar } from '../components/Avatar';
@@ -87,6 +88,11 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
 
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!viewingSnap) return;
+    const timer = window.setTimeout(() => setViewingSnap(null), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [viewingSnap]);
 
   useEffect(() => {
     if (initialChatId) setActiveChatId(initialChatId);
@@ -666,6 +672,7 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
                 peerName={peerProfile?.displayName || peerSummary?.displayName || 'Your friend'}
               />
             )}
+            {peerIsFriend && !isBlockedChat && <SathiSyncPanel chatId={activeThread.id} uid={currentUser.uid} peerUid={peerUid} peerName={peerProfile?.displayName || peerSummary?.displayName || 'your friend'} />}
 
             {peerIsFriend && !isBlockedChat && (
               <div className="shrink-0 border-b border-slate-200 px-3 py-2 dark:border-white/10">

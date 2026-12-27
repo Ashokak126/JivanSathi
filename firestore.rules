@@ -895,6 +895,19 @@ service cloud.firestore {
           && isValidDailyPromptResponse(incoming(), dayId, userId);
         allow update, delete: if false;
       }
+
+      match /syncDays/{dayId}/choices/{userId} {
+        allow get: if isFriendChatMember(chatId) && isValidId(dayId) && isOwner(userId)
+          || (isFriendChatMember(chatId) && isValidId(dayId)
+            && exists(/databases/$(database)/documents/chats/$(chatId)/syncDays/$(dayId)/choices/$(request.auth.uid)));
+        allow list: if false;
+        allow create: if isFriendChatMember(chatId) && isOwner(userId) && isValidId(dayId)
+          && incoming().keys().hasOnly(['uid', 'choice', 'createdAt'])
+          && incoming().uid == userId
+          && incoming().choice in ['Coffee date', 'Movie night', 'Sunset walk', 'Surprise me']
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
     }
 
     match /calls/{callId} {

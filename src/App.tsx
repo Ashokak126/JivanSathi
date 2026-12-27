@@ -9,6 +9,7 @@ import {
   MessageSquare,
   Moon,
   PlusSquare,
+  RefreshCw,
   Search,
   Sun,
   User as UserIcon,
@@ -38,6 +39,7 @@ import { ReelsPage } from './pages/ReelsPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { MessagesPage } from './pages/MessagesPage';
 import { NotificationsPage } from './pages/NotificationsPage';
+import { registerSW } from 'virtual:pwa-register';
 
 function showMessageBrowserNotification(
   notification: AppNotification,
@@ -73,6 +75,9 @@ export default function App() {
   const [suggestedUsers, setSuggestedUsers] = useState<UserProfile[]>([]);
   const [registeringBusy, setRegisteringBusy] = useState(false);
   const [profileLoadError, setProfileLoadError] = useState<string | null>(null);
+  const [pwaUpdateAvailable, setPwaUpdateAvailable] = useState(false);
+  const [updatingPwa, setUpdatingPwa] = useState(false);
+  const updatePwaRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(null);
   const [incomingCall, setIncomingCall] = useState<CallSession | null>(null);
   const [acceptedCall, setAcceptedCall] = useState<CallSession | null>(null);
   const [outgoingCall, setOutgoingCall] = useState<OutgoingCallTarget | null>(null);
@@ -91,6 +96,27 @@ export default function App() {
 
   useEffect(() => {
     testConnection();
+  }, []);
+
+  useEffect(() => {
+    let registration: ServiceWorkerRegistration | undefined;
+    const checkForUpdate = () => {
+      if (navigator.onLine) void registration?.update().catch(() => {});
+    };
+    updatePwaRef.current = registerSW({
+      immediate: true,
+      onNeedRefresh: () => setPwaUpdateAvailable(true),
+      onRegisteredSW: (_swUrl, serviceWorkerRegistration) => {
+        if (!serviceWorkerRegistration) return;
+        registration = serviceWorkerRegistration;
+        // Recheck on reconnect; browsers also perform their normal periodic checks.
+        window.addEventListener('online', checkForUpdate);
+      },
+    });
+    return () => {
+      window.removeEventListener('online', checkForUpdate);
+      updatePwaRef.current = null;
+    };
   }, []);
 
   const loadSignedInProfile = async (user: User) => {
@@ -419,6 +445,31 @@ export default function App() {
         isMessagesView ? 'h-[100dvh] overflow-hidden flex flex-col lg:block' : 'min-h-screen'
       }`}
     >
+      {pwaUpdateAvailable && (
+        <div className="fixed inset-x-3 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] lg:bottom-4 lg:left-auto lg:right-4 z-[80] flex max-w-md items-center gap-3 rounded-2xl border border-violet-300/40 bg-white p-3 shadow-2xl dark:bg-[#151d34]">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-bold">New update available</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Refresh to load the latest JivanSathi.</p>
+          </div>
+          <button
+            type="button"
+            disabled={updatingPwa}
+            onClick={async () => {
+              if (!updatePwaRef.current || updatingPwa) return;
+              setUpdatingPwa(true);
+              try {
+                await updatePwaRef.current(true);
+              } finally {
+                setUpdatingPwa(false);
+              }
+            }}
+            className="inline-flex min-h-[40px] shrink-0 items-center gap-2 rounded-xl brand-gradient px-3 text-xs font-semibold text-white disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${updatingPwa ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
+      )}
       {/* Mobile Top Bar (< lg) */}
       <header className="lg:hidden sticky top-0 z-30 h-[52px] shrink-0 px-4 flex items-center justify-between bg-[#F8F7FC]/90 dark:bg-[#080C18]/90 backdrop-blur-md border-b border-slate-200 dark:border-white/10 pt-safe">
         {view.type === 'tab' ? (

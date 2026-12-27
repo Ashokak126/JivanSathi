@@ -14,6 +14,7 @@ import {
   ShieldBan,
   Sparkles,
   Trash2,
+  MoreVertical,
   Video,
   X,
 } from 'lucide-react';
@@ -21,6 +22,7 @@ import { getUserProfile } from '../services/authService';
 import {
   getOrCreateChatThread,
   deleteSentChatMessage,
+  deleteChatMessageForMe,
   markChatAsRead,
   sendChatMessage,
   setTypingState,
@@ -143,6 +145,7 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
     window.scrollTo(0, 0);
     const unsub = subscribeToChatMessages(
       activeChatId,
+      currentUser.uid,
       (msgs) => {
         setMessages(msgs);
         requestAnimationFrame(() => {
@@ -273,10 +276,22 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
     }
   };
 
-  const handleDeleteMessage = async (message: ChatMessage) => {
-    if (!activeThread || !peerUid || message.senderId !== currentUser.uid) return;
-    if (!window.confirm('Delete this message for everyone in the conversation?')) return;
+  const handleDeleteForMe = async (message: ChatMessage) => {
+    if (!activeThread || !peerUid) return;
+    setDeletingMessageId(message.id);
+    setError('');
+    try {
+      await deleteChatMessageForMe(activeThread.id, message.id, currentUser.uid);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete this message for you.');
+    } finally {
+      setDeletingMessageId(null);
+    }
+  };
 
+  const handleDeleteForEveryone = async (message: ChatMessage) => {
+    if (!activeThread || !peerUid || message.senderId !== currentUser.uid) return;
+    if (!window.confirm('Delete this message for everyone?')) return;
     setDeletingMessageId(message.id);
     setError('');
     try {
@@ -667,7 +682,11 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
                       >
                         {snap.senderId === currentUser.uid ? (
                           <span className="text-xs text-slate-500 dark:text-slate-400">
-                            {snap.openedAt ? 'Snap opened' : 'Snap sent · waiting to open'}
+                            {snap.openedAt
+                              ? 'Snap opened'
+                              : snap.deliveredAt
+                                ? 'Snap delivered · waiting to open'
+                                : 'Snap sent'}
                           </span>
                         ) : snap.openedAt ? (
                           <span className="text-xs text-slate-500 dark:text-slate-400">
@@ -752,22 +771,15 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
                           )}
                         </span>
                       )}
-                      {isMine && (
-                        <button
-                          type="button"
-                          disabled={deletingMessageId !== null}
-                          onClick={() => handleDeleteMessage(m)}
-                          aria-label="Delete message for everyone"
-                          title="Delete for everyone"
-                          className="ml-1 min-h-[28px] min-w-[28px] rounded-lg text-slate-400 hover:text-rose-500 disabled:opacity-40 inline-flex items-center justify-center"
-                        >
-                          {deletingMessageId === m.id ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Trash2 className="h-3.5 w-3.5" />
-                          )}
-                        </button>
-                      )}
+                      <details className="relative ml-1">
+                        <summary aria-label="Message options" className="list-none min-h-[36px] min-w-[36px] rounded-lg inline-flex items-center justify-center cursor-pointer hover:bg-slate-200/60 dark:hover:bg-white/10">
+                          <MoreVertical className="h-4 w-4" />
+                        </summary>
+                        <div className="absolute bottom-full right-0 z-20 mb-1 min-w-44 rounded-xl border border-slate-200 bg-white p-1 shadow-xl dark:border-white/10 dark:bg-[#18213B]">
+                          <button type="button" onClick={() => handleDeleteForMe(m)} className="w-full rounded-lg px-3 py-2 text-left text-xs font-medium hover:bg-slate-100 dark:hover:bg-white/10">Delete for me</button>
+                          {isMine && <button type="button" onClick={() => handleDeleteForEveryone(m)} className="w-full rounded-lg px-3 py-2 text-left text-xs font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10">Delete for everyone</button>}
+                        </div>
+                      </details>
                     </div>
                   </div>
                 );

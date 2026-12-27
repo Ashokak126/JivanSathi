@@ -314,7 +314,7 @@ service cloud.firestore {
 
     function isValidChatMessage(data) {
       return data.keys().hasAll(['id', 'chatId', 'senderId', 'text', 'mediaUrl', 'mediaType', 'readBy', 'createdAt'])
-      && data.keys().hasOnly(['id', 'chatId', 'senderId', 'text', 'mediaUrl', 'mediaType', 'readBy', 'storyReply', 'createdAt'])
+      && data.keys().hasOnly(['id', 'chatId', 'senderId', 'text', 'mediaUrl', 'mediaType', 'readBy', 'hiddenFor', 'storyReply', 'createdAt'])
       && isValidId(data.id)
       && isValidId(data.chatId)
       && isValidId(data.senderId)
@@ -324,6 +324,7 @@ service cloud.firestore {
       && data.mediaType in ['none', 'image', 'video']
       && (data.text.size() > 0 || data.mediaUrl.size() > 0)
       && data.readBy is list && data.readBy.size() >= 1 && data.readBy.size() <= 2 && data.readBy[0] is string
+      && (!data.keys().hasAny(['hiddenFor']) || (data.hiddenFor is list && data.hiddenFor.size() <= 2))
       && (!data.keys().hasAny(['storyReply']) || (
         data.storyReply is map
         && data.storyReply.keys().hasAll(['storyId', 'caption'])
@@ -338,11 +339,11 @@ service cloud.firestore {
     function isValidChatSnap(data, chatId, snapId) {
       return data.keys().hasAll([
         'id', 'chatId', 'senderId', 'recipientId', 'mediaUrl', 'mediaType',
-        'createdAt', 'expiresAt', 'openedAt'
+        'createdAt', 'expiresAt', 'deliveredAt', 'openedAt'
       ])
       && data.keys().hasOnly([
         'id', 'chatId', 'senderId', 'recipientId', 'mediaUrl', 'mediaType',
-        'createdAt', 'expiresAt', 'openedAt'
+        'createdAt', 'expiresAt', 'deliveredAt', 'openedAt'
       ])
       && data.id == snapId
       && data.chatId == chatId
@@ -362,6 +363,7 @@ service cloud.firestore {
       && data.expiresAt is timestamp
       && data.expiresAt > request.time
       && data.expiresAt <= request.time + duration.value(24, 'h')
+      && data.deliveredAt == null
       && data.openedAt == null;
     }
 
@@ -842,8 +844,15 @@ service cloud.firestore {
           );
         allow update: if isSignedIn() && isValidId(messageId)
           && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds
-          && incoming().diff(existing()).affectedKeys().hasOnly(['readBy'])
-          && incoming().readBy is list && incoming().readBy.size() <= 2 && incoming().readBy[0] is string;
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['readBy'])
+              && incoming().readBy is list && incoming().readBy.size() <= 2 && incoming().readBy[0] is string)
+            ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['hiddenFor'])
+              && incoming().hiddenFor is list && incoming().hiddenFor.size() <= 2
+              && request.auth.uid in incoming().hiddenFor
+              && (existing().hiddenFor == null || incoming().hiddenFor.hasAll(existing().hiddenFor)))
+          );
         allow delete: if isSignedIn() && isValidId(messageId) && existing().senderId == request.auth.uid;
       }
 
@@ -857,9 +866,15 @@ service cloud.firestore {
           && existing().recipientId == request.auth.uid
           && existing().openedAt == null
           && existing().expiresAt > request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['mediaUrl', 'openedAt'])
-          && incoming().mediaUrl == ''
-          && incoming().openedAt == request.time;
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['deliveredAt'])
+              && existing().deliveredAt == null
+              && incoming().deliveredAt == request.time)
+            ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['mediaUrl', 'openedAt'])
+              && incoming().mediaUrl == ''
+              && incoming().openedAt == request.time)
+          );
         allow delete: if isSignedIn()
           && isValidId(snapId)
           && request.auth.uid in [existing().senderId, existing().recipientId];

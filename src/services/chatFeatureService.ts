@@ -8,12 +8,14 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  updateDoc,
   Timestamp,
   Unsubscribe,
 } from 'firebase/firestore';
 import { ChatSnap, DailyPromptResponse } from '../types/models';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { getDailyPrompt, getUtcDayId } from '../utils/dailyPrompt';
+import { isSnapOpenable } from '../utils/chatFeatures';
 
 const SNAP_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
@@ -36,6 +38,7 @@ export async function sendChatSnap(params: {
       mediaType: params.mediaType,
       createdAt: serverTimestamp(),
       expiresAt: Timestamp.fromMillis(Date.now() + SNAP_LIFETIME_MS),
+      deliveredAt: null,
       openedAt: null,
     });
   } catch (error) {
@@ -64,6 +67,10 @@ export function subscribeToChatSnaps(
           deleteDoc(item.ref).catch((error) => {
             console.warn('Expired snap cleanup will retry when the chat is opened:', error);
           });
+        } else if (snap.recipientId === uid && !snap.deliveredAt && !snap.openedAt) {
+          updateDoc(item.ref, { deliveredAt: serverTimestamp() }).catch((error) => {
+            console.warn('Snap delivery status could not be synchronized yet:', error);
+          });
         }
       });
       onUpdate(
@@ -87,13 +94,7 @@ export async function openChatSnap(
       const snapshot = await transaction.get(snapRef);
       if (!snapshot.exists()) throw new Error('This snap is no longer available.');
       const snap = snapshot.data() as ChatSnap;
-      if (snap.recipientId !== recipientUid) {
-        throw new Error('Only the recipient can open this snap.');
-      }
-      if (snap.openedAt || !snap.mediaUrl) throw new Error('This snap has already been opened.');
-      if (!snap.expiresAt || snap.expiresAt.toMillis() <= Date.now()) {
-        throw new Error('This snap has expired.');
-      }
+      if (!isSnapOpenable(snap, recipientUid)) throw new Error('This snap was already opened, expired, or is not addressed to you.');
 
       transaction.update(snapRef, {
         mediaUrl: '',

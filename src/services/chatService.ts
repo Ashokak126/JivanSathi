@@ -1,4 +1,5 @@
 import {
+  arrayUnion,
   collection,
   doc,
   getDoc,
@@ -17,6 +18,7 @@ import {
 import { ChatMessage, ChatThread, LIMITS, UserProfile } from '../types/models';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { sendEmailNotification } from './notificationService';
+import { isMessageVisibleTo } from '../utils/chatFeatures';
 
 export function buildChatId(uidA: string, uidB: string): string {
   return [uidA, uidB].sort().join('_');
@@ -104,6 +106,7 @@ export function subscribeToChatThreads(
 
 export function subscribeToChatMessages(
   chatId: string,
+  uid: string,
   onUpdate: (messages: ChatMessage[]) => void,
   onError: (err: unknown) => void,
 ): Unsubscribe {
@@ -115,7 +118,7 @@ export function subscribeToChatMessages(
   return onSnapshot(
     q,
     (snapshot) => {
-      onUpdate(snapshot.docs.map((d) => d.data() as ChatMessage));
+      onUpdate(snapshot.docs.map((d) => d.data() as ChatMessage).filter((m) => isMessageVisibleTo(m, uid)));
     },
     (error) => {
       onError(error);
@@ -267,6 +270,15 @@ export async function deleteSentChatMessage(params: {
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteChatMessageForMe(chatId: string, messageId: string, uid: string): Promise<void> {
+  const messageRef = doc(db, 'chats', chatId, 'messages', messageId);
+  try {
+    await updateDoc(messageRef, { hiddenFor: arrayUnion(uid) });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, messageRef.path);
   }
 }
 

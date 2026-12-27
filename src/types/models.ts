@@ -173,6 +173,7 @@ export interface ChatMessage {
   mediaUrl: string;
   mediaType: 'none' | 'image' | 'video';
   readBy: string[];
+  hiddenFor?: string[];
   storyReply?: {
     storyId: string;
     caption: string;
@@ -189,6 +190,7 @@ export interface ChatSnap {
   mediaType: 'image' | 'video';
   createdAt: Timestamp | null;
   expiresAt: Timestamp | null;
+  deliveredAt: Timestamp | null;
   openedAt: Timestamp | null;
 }
 

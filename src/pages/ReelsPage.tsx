@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bookmark,
   Film,
@@ -40,6 +40,31 @@ const ReelSlide: React.FC<{
   const [commentsCount, setCommentsCount] = useState(reel.commentsCount);
   const [showComments, setShowComments] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [isVisible, setIsVisible] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const slideRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    const slide = slideRef.current;
+    if (!slide) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setIsVisible(entry.isIntersecting && entry.intersectionRatio >= 0.6),
+      { threshold: [0, 0.6, 1] },
+    );
+    observer.observe(slide);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (isVisible && !isPaused) {
+      void video.play().catch(() => {});
+    } else {
+      video.pause();
+    }
+  }, [isVisible, isPaused]);
 
   useEffect(() => {
     Promise.all([
@@ -90,18 +115,23 @@ const ReelSlide: React.FC<{
   };
 
   return (
-    <div className="relative snap-start h-[calc(100dvh-118px)] lg:h-[calc(100dvh-48px)] w-full max-w-md mx-auto sm:rounded-3xl overflow-hidden bg-black border border-white/10 flex items-center justify-center">
+    <div ref={slideRef} className="relative snap-start h-[calc(100dvh-118px)] lg:h-[calc(100dvh-48px)] w-full max-w-md mx-auto sm:rounded-3xl overflow-hidden bg-black border border-white/10 flex items-center justify-center">
       {reel.mediaType === 'video' ? (
         <video
+          ref={videoRef}
           src={reel.mediaUrls[0]}
-          autoPlay
           loop
           muted={muted}
           playsInline
           onClick={(e) => {
             const vid = e.currentTarget;
-            if (vid.paused) vid.play();
-            else vid.pause();
+            if (vid.paused) {
+              setIsPaused(false);
+              void vid.play().catch(() => {});
+            } else {
+              setIsPaused(true);
+              vid.pause();
+            }
           }}
           className="h-full w-full object-cover cursor-pointer"
         />
